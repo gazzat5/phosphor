@@ -25,6 +25,19 @@ running, three games and a few small tools. Every page is drawn four times, as a
 > confirmed it yet, so if you run it on a V1, please [open an issue](https://github.com/melihkoray/phosphor/issues) and
 > say how it went. On v2.0.0 the brightness setting has no effect on V2: update.
 
+## Features added in this fork
+
+These additions are maintained here as a fork; they are not part of the upstream Phosphor releases.
+
+### MQTT dashboard
+
+An MQTT page displays live values from up to six subscribed topics. On the phone settings page, configure the broker
+host and port, optional username and password, and topic lines in `Label|topic` format. Then swipe to the MQTT page;
+hold on it to reconnect.
+
+The client uses plain MQTT (normally port 1883), not TLS. Keep the broker and device on a trusted network. MQTT
+credentials are stored in the device settings and included in the local, plain-HTTP settings endpoint.
+
 ## Knock on the table to play 21
 
 ![21 against a cartoon dealer, Amiga-style](media/readme/21.gif)
@@ -141,6 +154,7 @@ V2; V1 is untested: see the note at the top) and a USB-C data cable.
    - **Focus timer:** focus, short and long break minutes.
    - **Radio:** groups and stations. Search [Radio Browser](https://www.radio-browser.info) or paste a stream URL,
      test it on the device, reorder, delete, export the list to a file and import it again.
+   - **MQTT:** broker connection and up to six `Label|topic` subscriptions for the MQTT dashboard.
 
 Settings are stored on the board and survive restarts and updates (a reinstall with **Erase device** clears them).
 
@@ -193,7 +207,7 @@ The main endpoints, plain HTTP on your local network (`GET /status` also tells y
 |---|---|
 | `GET /status` | JSON status (IP, page, battery, ...) |
 | `GET /screen` | the current screen, raw RGB565 640×172 |
-| `POST /page` `name=clock\|radio\|weather\|timer\|study\|hourglass\|aquarium\|snow\|fire\|sea\|wave\|lava\|tools\|play\|settings` | show a page |
+| `POST /page` `name=clock\|radio\|weather\|mqtt\|timer\|study\|hourglass\|aquarium\|snow\|fire\|sea\|wave\|lava\|tools\|play\|settings` | show a page |
 | `POST /cmd` `name=radio arg=next\|stop\|toggle\|<index>` | radio control (also `vol`, `alarm`, `timer`) |
 | `POST /cmd` `name=theme arg=vfd\|c64\|amiga\|atari` | change the look |
 | `POST /cmd` `name=app arg=fener\|blackjack\|runner\|level\|coin\|breathe\|score\|lamp\|close` | open an app or game, or close it |
