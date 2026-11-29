@@ -28,6 +28,7 @@
 #include "Vfd.h"
 #include "Wave.h"
 #include "Weather.h"
+#include "MqttPage.h"
 
 using namespace vfd;
 
@@ -59,6 +60,7 @@ static const PageInfo PAGES[] = {
   { Mode::Tools, "tools", "TOOLS", "ARAÇLAR", true },
   { Mode::Play, "play", "PLAY", "OYUN", true },
   { Mode::Settings, "settings", "SETTINGS", "AYARLAR", false },
+  { Mode::Mqtt, "mqtt", "MQTT", "MQTT", true },
 };
 static constexpr int PAGE_COUNT = sizeof(PAGES) / sizeof(PAGES[0]);
 
@@ -139,6 +141,7 @@ static const Hint HINTS[] = {
   { Mode::Tools, "TOOLS: TAP A TILE TO OPEN IT", "ARAÇLAR: DOKUN, AÇILSIN" },
   { Mode::Play, "PLAY: TAP A TILE TO OPEN IT", "OYUN: DOKUN, AÇILSIN" },
   { Mode::Settings, "SWIPE UP/DOWN: PICK AN ITEM", "YUKARI/AŞAĞI KAYDIR: SEÇ" },
+  { Mode::Mqtt, "MQTT: TAP FOR MORE, HOLD TO RECONNECT", "MQTT: DOKUN, BASILI TUT" },
 };
 static uint32_t hints_seen = 0;
 #define HINT_MS 3000
@@ -965,6 +968,7 @@ void Gadget_Begin(uint16_t *canvas, I2cMasterBus *bus, void (*amp)(bool))
   Weather_Begin();
   UpdateCheck_Begin([]() { return Radio_On(); });  // check only; waits while the radio plays
   Motion_Begin(bus);
+  MqttPage_Begin();
 }
 
 // Pages the auto page setting turns through: the ones that only show something.
@@ -1099,13 +1103,15 @@ void Gadget_Tick(const DateTime &now)
   Apps_Tick();
   Study_Tick();
   Motion_Update();
+  MqttPage_Tick();
 }
 
 bool Gadget_Draws(Mode m)
 {
   return m == Mode::Clock || m == Mode::Radio || m == Mode::Weather || m == Mode::Aquarium || m == Mode::Snow || m == Mode::Timer ||
          m == Mode::Fire || m == Mode::Sea || m == Mode::Study || m == Mode::Wave || m == Mode::Lava ||
-         m == Mode::Hourglass || m == Mode::Settings || m == Mode::Tools || m == Mode::Play || m == Mode::App;
+         m == Mode::Hourglass || m == Mode::Settings || m == Mode::Tools || m == Mode::Play || m == Mode::App ||
+         m == Mode::Mqtt;
 }
 
 void Gadget_Render(const DateTime &now)
@@ -1136,6 +1142,7 @@ void Gadget_Render(const DateTime &now)
       else state.mode = Mode::Clock, state.dirty = true;  // /page play while no app is there
       break;
     case Mode::App: Apps_Draw(now); break;
+    case Mode::Mqtt: MqttPage_Draw(); break;
     default: break;
   }
   // volume bar over the other pages while it changes (the radio page has it in its title line)
@@ -1176,6 +1183,7 @@ static uint32_t frameMsBase(Mode m)
     case Mode::Timer: return phase == Phase::Running || phase == Phase::Done ? 60 : 400;
     case Mode::Settings: return SettingsUi_Busy() ? 150 : 1000;
     case Mode::App: return Apps_FrameMs();
+    case Mode::Mqtt: return 250;
     default: return 0;
   }
 }
@@ -1337,6 +1345,8 @@ void Gadget_Gesture(Gesture g, int x, int y)
         RadioFace_Hold(x, y);
       } else if (state.mode == Mode::Settings) {
         SettingsUi_Hold();
+      } else if (state.mode == Mode::Mqtt) {
+        MqttPage_Hold();
       }
       break;
     case Gesture::Tap:
@@ -1358,6 +1368,7 @@ void Gadget_Gesture(Gesture g, int x, int y)
         case Mode::Settings: SettingsUi_Tap(x, y); break;
         case Mode::Tools:
         case Mode::Play: Apps_TapMenu(state.mode, x, y); break;
+        case Mode::Mqtt: MqttPage_Tap(x, y); break;
         default:
           if (!Gadget_Draws(state.mode)) {  // message, info, image: back home
             state.mode = Mode::Clock;

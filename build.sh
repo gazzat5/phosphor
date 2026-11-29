@@ -34,7 +34,7 @@ VERSION="${PHOSPHOR_VERSION:-$(git describe --tags --always 2>/dev/null || echo 
 
 command -v arduino-cli >/dev/null || { echo "arduino-cli not found: https://arduino.github.io/arduino-cli/"; exit 1; }
 
-arduino-cli lib install "U8g2@${U8G2_VERSION}" "WiFiManager@${WIFIMANAGER_VERSION}" "SensorLib@${SENSORLIB_VERSION}"
+arduino-cli lib install "U8g2@${U8G2_VERSION}" "WiFiManager@${WIFIMANAGER_VERSION}" "SensorLib@${SENSORLIB_VERSION}" "PubSubClient@2.8.0"
 
 arduino-cli compile --fqbn "$FQBN" \
   --libraries libraries \

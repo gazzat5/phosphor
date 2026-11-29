@@ -6,6 +6,7 @@
 #include <esp_littlefs.h>
 #include <esp_partition.h>
 #include "Stations.h"
+#include "MqttPage.h"
 #include "../../../core/net.h"
 
 namespace settings {
@@ -25,6 +26,15 @@ struct Values {
   int n_groups = 0;
   RadioStation stations[MAX_STATIONS];
   int n_stations = 0;
+  // MQTT settings
+  String mqtt_host = "";
+  uint16_t mqtt_port = 1883;
+  String mqtt_user = "";
+  String mqtt_pass = "";
+  MqttTopic mqtt_topics[MAX_MQTT_TOPICS];
+  int n_mqtt_topics = 0;
+  String lyrion_host = "";
+  uint16_t lyrion_port = 9000;
 };
 
 static Values cur;
@@ -71,6 +81,15 @@ static String serialize(const Values &v)
   for (int i = 0; i < v.n_groups; i++) out += "group=" + v.groups[i].key + "|" + v.groups[i].name + "\n";
   for (int i = 0; i < v.n_stations; i++)
     out += "station=" + String(v.stations[i].group) + "|" + v.stations[i].name + "|" + v.stations[i].url + "\n";
+  out += "mqtt_host=" + v.mqtt_host + "\n";
+  out += "mqtt_port=" + String(v.mqtt_port) + "\n";
+  out += "mqtt_user=" + v.mqtt_user + "\n";
+  out += "mqtt_pass=" + v.mqtt_pass + "\n";
+  for (int i = 0; i < v.n_mqtt_topics; i++) {
+    out += "mqtt_topic=" + v.mqtt_topics[i].label + "|" + v.mqtt_topics[i].topic + "\n";
+  }
+  out += "lyrion_host=" + v.lyrion_host + "\n";
+  out += "lyrion_port=" + String(v.lyrion_port) + "\n";
   return out;
 }
 
@@ -78,6 +97,7 @@ static String serialize(const Values &v)
 static bool parse(const String &body, Values &v, String &err)
 {
   bool any_group = false, any_station = false;
+  bool any_mqtt = false;
   int start = 0;
   while (start < (int)body.length()) {
     int end = body.indexOf('\n', start);
@@ -120,6 +140,21 @@ static bool parse(const String &body, Values &v, String &err)
       String name = clean(val.substring(b1 + 1, b2), 16), url = clean(val.substring(b2 + 1), 240);
       if (!url.startsWith("http://") && !url.startsWith("https://")) { err = "station URL must start with http"; return false; }
       v.stations[v.n_stations++] = { (uint8_t)max(g, 0), name.length() ? name : String("STATION"), url };
+    } else if (k == "mqtt_host") v.mqtt_host = clean(val, 64);
+    else if (k == "mqtt_port") v.mqtt_port = (uint16_t)constrain(val.toInt(), 1, 65535);
+    else if (k == "mqtt_user") v.mqtt_user = clean(val, 48);
+    else if (k == "mqtt_pass") v.mqtt_pass = clean(val, 64);
+    else if (k == "lyrion_host") v.lyrion_host = clean(val, 64);
+    else if (k == "lyrion_port") v.lyrion_port = (uint16_t)constrain(val.toInt(), 1, 65535);
+    else if (k == "mqtt_topic") {
+      if (!any_mqtt) { v.n_mqtt_topics = 0; any_mqtt = true; }
+      if (v.n_mqtt_topics >= MAX_MQTT_TOPICS) { err = "at most 6 mqtt topics"; return false; }
+      int bar = val.indexOf('|');
+      String lbl = clean(bar < 0 ? val : val.substring(0, bar), 14);
+      String top = clean(bar < 0 ? "" : val.substring(bar + 1), 120);
+      if (top.length()) {
+        v.mqtt_topics[v.n_mqtt_topics++] = { lbl.length() ? lbl : String("MQTT"), top };
+      }
     }
   }
   if (v.lat < -90 || v.lat > 90 || v.lon < -180 || v.lon > 180) { err = "latitude/longitude out of range"; return false; }
@@ -232,6 +267,7 @@ bool apply(const String &body, String &err)
   }
   if (moved) applied_off = 0x7fffffff;  // new city: take the next offset the weather reports
   ver++;
+  MqttPage_ApplyConfig();
   return true;
 }
 
@@ -271,6 +307,15 @@ int groupCount() { return cur.n_groups; }
 const RadioGroup &group(int i) { return cur.groups[constrain(i, 0, cur.n_groups - 1)]; }
 int stationCount() { return cur.n_stations; }
 const RadioStation &station(int i) { return cur.stations[constrain(i, 0, cur.n_stations - 1)]; }
+
+String mqttHost() { return cur.mqtt_host; }
+uint16_t mqttPort() { return cur.mqtt_port; }
+String mqttUser() { return cur.mqtt_user; }
+String mqttPass() { return cur.mqtt_pass; }
+int mqttTopicCount() { return cur.n_mqtt_topics; }
+const MqttTopic &mqttTopic(int i) { return cur.mqtt_topics[constrain(i, 0, cur.n_mqtt_topics - 1)]; }
+String lyrionHost() { return cur.lyrion_host; }
+uint16_t lyrionPort() { return cur.lyrion_port; }
 
 void setUtcOffset(int seconds) { pending_off = seconds; }
 

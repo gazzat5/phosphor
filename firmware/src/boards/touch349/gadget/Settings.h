@@ -15,8 +15,16 @@
 //   hide=radio,snow         pages left out of the swipe ring (clock and settings cannot be hidden)
 //   group=80S|80s           radio button label (up to 6 letters) | full genre name; order = button order
 //   station=0|Heart 80s|http://...   group index | name | stream URL (MP3 or AAC over HTTP/HTTPS)
+//   lyrion_host=music.local  Lyrion Music Server web/API host
+//   lyrion_port=9000         Lyrion web/API port
 
 #include <Arduino.h>
+
+
+struct MqttTopic {
+  String label;
+  String topic;
+};
 
 struct RadioGroup {
   String key;   // on the preset button
@@ -33,6 +41,7 @@ namespace settings {
 
 constexpr int MAX_GROUPS = 7;
 constexpr int MAX_STATIONS = 60;
+constexpr int MAX_MQTT_TOPICS = 6;
 
 void begin();                                // mount the file system, load the file or the defaults
 String text();                               // all settings in the file format
@@ -65,6 +74,16 @@ const RadioStation &station(int i);
 // UTC offset reported by the weather service for the chosen city; sets the clock's time zone.
 void setUtcOffset(int seconds);
 void tick();  // main loop: applies a new time zone
+
+// Mqtt settings
+String mqttHost();
+uint16_t mqttPort();
+String mqttUser();
+String mqttPass();
+int mqttTopicCount();
+const MqttTopic &mqttTopic(int i);
+String lyrionHost();
+uint16_t lyrionPort();
 
 }  // namespace settings
 

@@ -24,11 +24,12 @@ h1 { font: 600 13px/1 ui-monospace, Menlo, monospace; letter-spacing: .18em; col
 section { border-top: 1px solid var(--line); padding: 22px 0 6px; }
 h2 { font: 600 12px/1 ui-monospace, Menlo, monospace; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); margin: 0 0 14px; }
 label { display: block; color: var(--dim); font-size: 13px; margin: 0 0 6px; }
-input, select, button { font: inherit; color: inherit; }
-input[type=text], input[type=number], input[type=url], select {
+input, select, textarea, button { font: inherit; color: inherit; }
+input[type=text], input[type=number], input[type=password], input[type=url], select, textarea {
   width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 10px 12px; outline: none;
 }
-input:focus, select:focus { border-color: var(--lit); }
+textarea { resize: vertical; font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
+input:focus, select:focus, textarea:focus { border-color: var(--lit); }
 button { background: var(--panel); border: 1px solid var(--ghost); border-radius: var(--r); padding: 9px 14px; cursor: pointer; }
 button:hover { border-color: var(--lit); }
 button.primary { background: var(--lit); color: #04201c; border-color: var(--lit); font-weight: 600; }
@@ -37,6 +38,8 @@ button.warn:hover { border-color: var(--hot); color: var(--hot); }
 .row { display: flex; gap: 10px; align-items: center; }
 .row > * { flex: 1; }
 .row > .shrink { flex: 0 0 auto; }
+.grid2 { display: grid; grid-template-columns: 1fr 120px; gap: 10px; }
+.field { margin-bottom: 12px; }
 .current { font-size: 17px; margin: 0 0 12px; }
 .current b { color: var(--lit); font-weight: 600; }
 .results { list-style: none; margin: 8px 0 0; padding: 0; }
@@ -113,6 +116,32 @@ button.warn:hover { border-color: var(--hot); color: var(--hot); }
   </section>
 
   <section>
+    <h2 id="t-mqtt">MQTT</h2>
+    <p class="hint" id="t-mqtt-hint" style="margin:0 0 14px">Broker connection and up to 6 subscribed topics shown on the MQTT screen (one per line as Label|topic/path).</p>
+    <div class="grid2 field">
+      <div><label id="t-mqtt-host">Broker host / IP</label><input id="mqtt_host" type="text" placeholder="192.168.1.10" autocomplete="off"></div>
+      <div><label id="t-mqtt-port">Port</label><input id="mqtt_port" type="number" min="1" max="65535" value="1883"></div>
+    </div>
+    <div class="row field">
+      <div><label id="t-mqtt-user">Username (optional)</label><input id="mqtt_user" type="text" autocomplete="off"></div>
+      <div><label id="t-mqtt-pass">Password (optional)</label><input id="mqtt_pass" type="password" autocomplete="off"></div>
+    </div>
+    <div class="field">
+      <label id="t-mqtt-topics">Subscribed topics (Label|topic)</label>
+      <textarea id="mqtt_topics" rows="4" placeholder="Office CO2|office/co2&#10;Solar PV|solar/pv/watts&#10;Lounge Temp|home/lounge/temp"></textarea>
+    </div>
+  </section>
+
+  <section>
+    <h2 id="t-lyrion">Lyrion Music Server</h2>
+    <p class="hint" id="t-lyrion-hint" style="margin:0 0 14px">Use the web/API address. In the Music app, switch to Lyrion to register this device as a player and control it from the server.</p>
+    <div class="grid2 field">
+      <div><label id="t-lyrion-host">Server host / IP</label><input id="lyrion_host" type="text" placeholder="music.local" autocomplete="off"></div>
+      <div><label id="t-lyrion-port">Web port</label><input id="lyrion_port" type="number" min="1" max="65535" value="9000"></div>
+    </div>
+  </section>
+
+  <section>
     <h2 id="t-radio">Radio</h2>
     <p class="hint" id="t-radio-hint" style="margin:0 0 14px">Each group is one button on the radio screen (up to 7). Tapping a button again steps to the next station in it.</p>
     <div id="groups"></div>
@@ -149,14 +178,27 @@ button.warn:hover { border-color: var(--hot); color: var(--hot); }
 
 <script>
 const $ = s => document.querySelector(s);
-let S = { city: '', lat: 0, lon: 0, lang: 'en', h24: '1', unit: 'c', night: '0', hide: '', focus: 25, short: 5, long: 15, groups: [], stations: [] };
+let S = {
+  city: '', lat: 0, lon: 0, lang: 'en', h24: '1', unit: 'c', night: '0', hide: '',
+  focus: 25, short: 5, long: 15,
+  mqtt_host: '', mqtt_port: '1883', mqtt_user: '', mqtt_pass: '', mqtt_topics: [],
+  lyrion_host: '', lyrion_port: '9000',
+  groups: [], stations: []
+};
 
 const TR = {
   't-title': 'Ayarlar', 't-sub': 'Kaydet’e basınca cihazda hemen geçerli olur.', 't-loc': 'Konum', 't-now': 'Hava ve saat:',
-  't-disp': 'Ekran', 't-lang': 'Dil', 't-clock': 'Saat', 't-unit': 'Sıcaklık', 't-night': 'Gece kısma (ekran %15)', 't-pages': 'Sayfalar', 't-pages-hint': 'Cihazda kaydırarak gezdiğin sayfalar. İstemediklerinin işaretini kaldır; saat ve bu ayar sayfası hep kalır.', 't-pomo': 'Odak sayacı (dakika)', 't-focus': 'Odak',
-  't-short': 'Kısa mola', 't-long': 'Uzun mola', 't-radio': 'Radyo',
-  't-radio-hint': 'Her grup radyo ekranında bir buton (en çok 7). Aynı butona tekrar dokununca gruptaki sonraki istasyona geçer.',
-  't-st-name': 'Ad (16 harf)', 't-into': 'Eklenecek grup', 't-codec': 'Cihaz sadece MP3 ve AAC yayınları çalar. ? işaretli istasyonlar biçimini bildirmiyor: önce deneyin.'
+  't-disp': 'Ekran', 't-lang': 'Dil', 't-clock': 'Saat', 't-unit': 'Sıcaklık', 't-night': 'Gece kısma (ekran %15)',
+  't-pages': 'Sayfalar', 't-pages-hint': 'Cihazda kaydırarak gezdiğin sayfalar. İstemediklerinin işaretini kaldır; saat ve bu ayar sayfası hep kalır.',
+  't-pomo': 'Odak sayacı (dakika)', 't-focus': 'Odak', 't-short': 'Kısa mola', 't-long': 'Uzun mola',
+  't-mqtt': 'MQTT', 't-mqtt-hint': 'Broker bağlantısı ve MQTT ekranında gösterilecek en çok 6 konu (satır başına Etiket|konu/yolu).',
+  't-mqtt-host': 'Broker adresi / IP', 't-mqtt-port': 'Port', 't-mqtt-user': 'Kullanıcı adı (isteğe bağlı)',
+  't-mqtt-pass': 'Parola (isteğe bağlı)', 't-mqtt-topics': 'Abone olunacak konular (Etiket|konu)',
+  't-lyrion': 'Lyrion Music Server', 't-lyrion-hint': 'Web/API adresini gir. Müzik uygulamasında Lyrion kaynağını seçerek cihazı sunucuya bir oynatıcı olarak kaydet ve sunucudan kontrol et.',
+  't-lyrion-host': 'Sunucu adresi / IP', 't-lyrion-port': 'Web portu',
+  't-radio': 'Radyo', 't-radio-hint': 'Her grup radyo ekranında bir buton (en çok 7). Aynı butona tekrar dokununca gruptaki sonraki istasyona geçer.',
+  't-st-name': 'Ad (16 harf)', 't-into': 'Eklenecek grup',
+  't-codec': 'Cihaz sadece MP3 ve AAC yayınları çalar. ? işaretli istasyonlar biçimini bildirmiyor: önce deneyin.'
 };
 const EN = {};
 document.querySelectorAll('[id^="t-"]').forEach(e => EN[e.id] = e.textContent);
@@ -171,18 +213,27 @@ const W = {
 const w = k => W[S.lang][k];
 
 function parse(text) {
-  const s = { groups: [], stations: [] };
+  const s = { mqtt_topics: [], groups: [], stations: [] };
   for (const line of text.split('\n')) {
     const i = line.indexOf('='); if (i < 1) continue;
     const k = line.slice(0, i), v = line.slice(i + 1);
     if (k === 'group') { const [key, name] = v.split('|'); s.groups.push({ key, name: name || key }); }
     else if (k === 'station') { const p = v.split('|'); s.stations.push({ g: +p[0], name: p[1], url: p.slice(2).join('|') }); }
+    else if (k === 'mqtt_topic') { const p = v.split('|'); const label = p[0] || 'MQTT'; const topic = p.slice(1).join('|').trim(); if (topic) s.mqtt_topics.push(`${label}|${topic}`); }
     else s[k] = v;
   }
   return s;
 }
 function serialize() {
   let t = `city=${S.city}\nlat=${S.lat}\nlon=${S.lon}\nlang=${S.lang}\nh24=${S.h24}\nunit=${S.unit}\nnight=${S.night || 0}\nhide=${S.hide || ''}\nfocus=${$('#focus').value}\nshort=${$('#short').value}\nlong=${$('#long').value}\n`;
+  t += `mqtt_host=${$('#mqtt_host').value.trim()}\n`;
+  t += `mqtt_port=${$('#mqtt_port').value.trim() || '1883'}\n`;
+  t += `mqtt_user=${$('#mqtt_user').value.trim()}\n`;
+  t += `mqtt_pass=${$('#mqtt_pass').value}\n`;
+  t += `lyrion_host=${$('#lyrion_host').value.trim()}\n`;
+  t += `lyrion_port=${$('#lyrion_port').value.trim() || '9000'}\n`;
+  const mlines = $('#mqtt_topics').value.split('\n').map(x => x.trim()).filter(x => x.includes('|')).slice(0, 6);
+  mlines.forEach(m => t += `mqtt_topic=${m}\n`);
   S.groups.forEach(g => t += `group=${g.key}|${g.name}\n`);
   S.stations.forEach(s => t += `station=${s.g}|${s.name}|${s.url}\n`);
   return t;
@@ -243,7 +294,7 @@ function render() {
   $('#add-group').disabled = S.groups.length >= 7;
   fillGroupSelect();
 }
-const PAGES = [['clock', 'Clock', 'Saat', 1], ['radio', 'Radio', 'Radyo'], ['weather', 'Weather', 'Hava durumu'], ['timer', 'Timer', 'Sayaç'],
+const PAGES = [['clock', 'Clock', 'Saat', 1], ['radio', 'Radio', 'Radyo'], ['weather', 'Weather', 'Hava durumu'], ['mqtt', 'MQTT', 'MQTT'], ['timer', 'Timer', 'Sayaç'],
   ['study', 'Focus', 'Odak'], ['hourglass', 'Hourglass', 'Kum saati'], ['aquarium', 'Fish tank', 'Akvaryum'], ['snow', 'Snow', 'Kar'],
   ['fire', 'Fireplace', 'Şömine'], ['sea', 'Lighthouse', 'Fener'], ['wave', 'Ship', 'Gemi'], ['lava', 'Lava lamp', 'Lav lambası'],
   ['tools', 'Tools', 'Araçlar'], ['play', 'Play', 'Oyun'], ['settings', 'Settings', 'Ayarlar', 1]];
@@ -348,7 +399,7 @@ $('#st-add').onclick = () => {
   addStation($('#st-name').value, u); $('#st-url').value = ''; $('#st-name').value = '';
 };
 $('#add-group').onclick = () => { if (S.groups.length < 7) { S.groups.push({ key: 'NEW', name: 'New' }); render(); dirty(); } };
-['focus', 'short', 'long'].forEach(id => $('#' + id).oninput = dirty);
+['focus', 'short', 'long', 'mqtt_host', 'mqtt_port', 'mqtt_user', 'mqtt_pass', 'mqtt_topics', 'lyrion_host', 'lyrion_port'].forEach(id => $('#' + id).oninput = dirty);
 
 $('#export').onclick = () => {
   const a = document.createElement('a');
@@ -374,6 +425,13 @@ fetch('/api/settings').then(r => r.text()).then(t => {
   const s = parse(t);
   Object.assign(S, s);
   $('#focus').value = S.focus; $('#short').value = S.short; $('#long').value = S.long;
+  $('#mqtt_host').value = S.mqtt_host || '';
+  $('#mqtt_port').value = S.mqtt_port || '1883';
+  $('#mqtt_user').value = S.mqtt_user || '';
+  $('#mqtt_pass').value = S.mqtt_pass || '';
+  $('#mqtt_topics').value = (S.mqtt_topics || []).join('\n');
+  $('#lyrion_host').value = S.lyrion_host || '';
+  $('#lyrion_port').value = S.lyrion_port || '9000';
   render(); status('');
 });
 </script>
