@@ -38,6 +38,12 @@ hold on it to reconnect.
 The client uses plain MQTT (normally port 1883), not TLS. Keep the broker and device on a trusted network. MQTT
 credentials are stored in the device settings and included in the local, plain-HTTP settings endpoint.
 
+### Winamp-style music player
+
+The Play menu also includes a theme-aware music player for tracks on a mounted SD card and for a Lyrion Music Server.
+Select the source in the app. For Lyrion mode, set the server host and web/API port in the phone settings; the device
+uses SlimProto to register as a player and sync playback status and the current queue with the server.
+
 ## Knock on the table to play 21
 
 ![21 against a cartoon dealer, Amiga-style](media/readme/21.gif)
@@ -155,6 +161,8 @@ V2; V1 is untested: see the note at the top) and a USB-C data cable.
    - **Radio:** groups and stations. Search [Radio Browser](https://www.radio-browser.info) or paste a stream URL,
      test it on the device, reorder, delete, export the list to a file and import it again.
    - **MQTT:** broker connection and up to six `Label|topic` subscriptions for the MQTT dashboard.
+   - **Lyrion Music Server:** server host and web/API port for the music player. The Play menu's Music app also
+     browses local SD-card tracks.
 
 Settings are stored on the board and survive restarts and updates (a reinstall with **Erase device** clears them).
 
