@@ -15,6 +15,7 @@
 #define STALL_RECONNECT_MS 9000
 #define MAX_RETRIES 3
 #define AMP_OFF_AFTER_MS 2000
+#define FILE_URL_START_DEBOUNCE_MS 250
 
 static I2cMasterBus *bus = nullptr;
 static i2c_master_dev_handle_t codec = nullptr;
@@ -22,14 +23,23 @@ static void (*amp)(bool) = nullptr;
 static Audio *audio = nullptr;
 static volatile bool ready = false;
 
+static portMUX_TYPE command_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile bool cmd_pending = false;
 static volatile bool want_on = false;
 static volatile int want_station = 3;
+static volatile uint32_t want_command_ms = 0;
+enum class SourceKind : uint8_t { Stream, LocalFile, FileUrl };
+static volatile SourceKind want_source = SourceKind::Stream;
+static SourceKind source_cur = SourceKind::Stream;
+static char want_path[256] = "", path_cur[256] = "";
+static volatile bool pause_pending = false;
+static volatile bool paused = false;
 static volatile int station = 3;
 static char want_url[256] = "", url_cur[256] = "";  // set by the UI thread, copied by the radio task
 static volatile RadioState rstate = RadioState::Off;
 static volatile int volume_pct = 60;
 static volatile uint32_t ramp_start_ms = 0, ramp_ms = 0;
+static uint32_t pending_skip_frames = 0;
 
 static SemaphoreHandle_t title_mx = nullptr;
 static char title[160] = "";
@@ -342,6 +352,19 @@ static void beepMix(int16_t *stereo, int frames, bool replace)
   portEXIT_CRITICAL(&beep_mux);
 }
 
+static void beepClear()
+{
+  portENTER_CRITICAL(&beep_mux);
+  beep_hz = 0;
+  beep_on_frames = 0;
+  beep_gap_frames = 0;
+  beep_left = 0;
+  beep_pos = 0;
+  beep_phase = 0;
+  beep_gen++;
+  portEXIT_CRITICAL(&beep_mux);
+}
+
 void Radio_Beep(int hz, int ms, int count, int gap_ms)
 {
   portENTER_CRITICAL(&beep_mux);
@@ -358,6 +381,19 @@ void Radio_Beep(int hz, int ms, int count, int gap_ms)
 // Called by the audio library with every decoded block (48 kHz stereo, after volume).
 void audio_process_i2s(int16_t *outBuff, int32_t validSamples, bool *continueI2S)
 {
+  bool skip_block = false;
+  portENTER_CRITICAL(&command_mux);
+  if (pending_skip_frames && validSamples > 0) {
+    uint32_t skipped = min(pending_skip_frames, (uint32_t)validSamples);
+    pending_skip_frames -= skipped;
+    skip_block = true;
+  }
+  portEXIT_CRITICAL(&command_mux);
+  if (skip_block) {
+    *continueI2S = false;
+    return;
+  }
+
   spectrumFeed(outBuff, validSamples);
   if (beepActive()) {
     beepMix(outBuff, validSamples, false);
@@ -369,15 +405,20 @@ void audio_process_i2s(int16_t *outBuff, int32_t validSamples, bool *continueI2S
 
 static void applyVolume()
 {
-  int v = volume_pct;
-  if (ramp_ms) {
-    uint32_t t = millis() - ramp_start_ms;
-    if (t >= ramp_ms) {
+  int v;
+  portENTER_CRITICAL(&command_mux);
+  v = volume_pct;
+  uint32_t current_ramp_ms = ramp_ms;
+  uint32_t current_ramp_start_ms = ramp_start_ms;
+  if (current_ramp_ms) {
+    uint32_t t = millis() - current_ramp_start_ms;
+    if (t >= current_ramp_ms) {
       ramp_ms = 0;
     } else {
-      v = 4 + (v - 4) * (int)t / (int)ramp_ms;
+      v = 4 + (v - 4) * (int)t / (int)current_ramp_ms;
     }
   }
+  portEXIT_CRITICAL(&command_mux);
   static int last = -1;
   if (v != last) {
     audio->setVolume(v);
@@ -393,7 +434,8 @@ static void connect(int idx)
   title[0] = 0;
   xSemaphoreGive(title_mx);
   amp(true);
-  audio->connecttohost(url_cur);
+  if (source_cur == SourceKind::LocalFile) audio->connecttoFS(SD_MMC, path_cur);
+  else audio->connecttohost(url_cur);
 }
 
 static void radioTask(void *)
@@ -401,31 +443,80 @@ static void radioTask(void *)
   uint32_t last_ok_ms = 0;
   int retries = 0;
   bool amp_on = false;
-  static int16_t beep_buf[480 * 2];
+  bool file_started = false;
   for (;;) {
-    if (cmd_pending) {
+    bool take_command = false, start_command = false, take_pause = false;
+    int command_station = -1;
+    SourceKind command_source = SourceKind::Stream;
+    char command_url[sizeof(want_url)] = "";
+    char command_path[sizeof(want_path)] = "";
+    portENTER_CRITICAL(&command_mux);
+    bool command_ready = cmd_pending;
+    if (command_ready && want_on && want_source == SourceKind::FileUrl &&
+        (uint32_t)(millis() - want_command_ms) < FILE_URL_START_DEBOUNCE_MS) {
+      command_ready = false;
+    }
+    if (command_ready) {
+      take_command = true;
+      start_command = want_on;
+      command_station = want_station;
+      command_source = want_source;
+      strlcpy(command_url, want_url, sizeof(command_url));
+      strlcpy(command_path, want_path, sizeof(command_path));
       cmd_pending = false;
-      if (want_on) {
+    }
+    if (pause_pending) {
+      take_pause = true;
+      pause_pending = false;
+    }
+    portEXIT_CRITICAL(&command_mux);
+
+    if (take_command) {
+      if (start_command) {
         retries = 0;
         last_ok_ms = millis();
-        strlcpy(url_cur, want_url, sizeof(url_cur));
-        connect(want_station);
+        strlcpy(url_cur, command_url, sizeof(url_cur));
+        strlcpy(path_cur, command_path, sizeof(path_cur));
+        source_cur = command_source;
+        file_started = false;
+        paused = false;
+        connect(command_station);
       } else {
         audio->stopSong();
         rstate = RadioState::Off;
+        paused = false;
+      }
+    }
+    if (take_pause) {
+      if (rstate == RadioState::Playing || rstate == RadioState::Connecting) {
+        paused = audio->pauseResume();
       }
     }
     bool streaming = rstate == RadioState::Connecting || rstate == RadioState::Playing;
     if (streaming) {
       applyVolume();
       audio->loop();
-      if (audio->isRunning()) {
+      bool running = audio->isRunning();
+      if (running) {
+        file_started = true;
         if (rstate == RadioState::Connecting) {
           rstate = RadioState::Playing;
         }
         last_ok_ms = millis();
         last_sound_ms = millis();
         retries = 0;
+      } else if (paused) {
+        // A paused finite file is still active; do not treat it as EOF or a stalled stream.
+      } else if (source_cur != SourceKind::Stream && file_started) {
+        portENTER_CRITICAL(&command_mux);
+        if (!cmd_pending) want_on = false;
+        portEXIT_CRITICAL(&command_mux);
+        rstate = RadioState::Off;
+      } else if (source_cur != SourceKind::Stream && millis() - last_ok_ms > STALL_RECONNECT_MS) {
+        portENTER_CRITICAL(&command_mux);
+        if (!cmd_pending) want_on = false;
+        portEXIT_CRITICAL(&command_mux);
+        rstate = RadioState::Failed;
       } else if (millis() - last_ok_ms > STALL_RECONNECT_MS) {
         if (retries++ < MAX_RETRIES) {
           last_ok_ms = millis();
@@ -436,18 +527,7 @@ static void radioTask(void *)
         }
       }
     }
-    if (beepActive() && !audio->isRunning()) {
-      if (!amp_on) {
-        amp(true);
-        amp_on = true;
-        delay(30);
-      }
-      beepMix(beep_buf, 480, true);
-      size_t written = 0;
-      i2s_channel_write(audio->getTxHandle(), beep_buf, sizeof(beep_buf), &written, 100);
-      last_sound_ms = millis();
-      continue;
-    }
+    if (!streaming) beepClear();
     bool sounding = streaming || millis() - last_sound_ms < AMP_OFF_AFTER_MS;
     if (sounding != amp_on) {
       amp(sounding);
@@ -496,26 +576,80 @@ void Radio_Play(int idx)
   if (idx < 0 || idx >= settings::stationCount()) {
     return;
   }
+  portENTER_CRITICAL(&command_mux);
   strlcpy(want_url, settings::station(idx).url.c_str(), sizeof(want_url));
   want_station = idx;
+  want_source = SourceKind::Stream;
   station = idx;
   want_on = true;
+  pending_skip_frames = 0;
   cmd_pending = true;
+  portEXIT_CRITICAL(&command_mux);
 }
 
 void Radio_PlayUrl(const char *url)
 {
+  portENTER_CRITICAL(&command_mux);
   strlcpy(want_url, url, sizeof(want_url));
   want_station = -1;
+  want_source = SourceKind::Stream;
+  want_path[0] = 0;
   want_on = true;
+  pending_skip_frames = 0;
   cmd_pending = true;
+  portEXIT_CRITICAL(&command_mux);
 }
+
+void Radio_PlayFile(const char *path)
+{
+  portENTER_CRITICAL(&command_mux);
+  strlcpy(want_path, path, sizeof(want_path));
+  want_station = -1;
+  want_source = SourceKind::LocalFile;
+  want_on = true;
+  pending_skip_frames = 0;
+  cmd_pending = true;
+  portEXIT_CRITICAL(&command_mux);
+}
+
+void Radio_PlayFileUrl(const char *url)
+{
+  portENTER_CRITICAL(&command_mux);
+  strlcpy(want_url, url, sizeof(want_url));
+  want_station = -1;
+  want_source = SourceKind::FileUrl;
+  pending_skip_frames = 0;
+  want_on = true;
+  want_command_ms = millis();
+  cmd_pending = true;
+  portEXIT_CRITICAL(&command_mux);
+}
+
+void Radio_SkipAheadMs(uint32_t interval_ms)
+{
+  uint64_t requested_frames = (uint64_t)interval_ms * 48;
+  portENTER_CRITICAL(&command_mux);
+  pending_skip_frames = requested_frames > UINT32_MAX ? UINT32_MAX : (uint32_t)requested_frames;
+  portEXIT_CRITICAL(&command_mux);
+}
+
+void Radio_PauseToggle()
+{
+  portENTER_CRITICAL(&command_mux);
+  pause_pending = true;
+  portEXIT_CRITICAL(&command_mux);
+}
+bool Radio_Paused() { return paused; }
 
 void Radio_Stop()
 {
+  portENTER_CRITICAL(&command_mux);
   want_on = false;
+  pause_pending = false;
   ramp_ms = 0;
+  pending_skip_frames = 0;
   cmd_pending = true;
+  portEXIT_CRITICAL(&command_mux);
 }
 
 void Radio_Toggle()
@@ -527,8 +661,20 @@ void Radio_Toggle()
   }
 }
 
-RadioState Radio_State() { return cmd_pending ? (want_on ? RadioState::Connecting : RadioState::Off) : (RadioState)rstate; }
-bool Radio_On() { return want_on; }
+RadioState Radio_State()
+{
+  portENTER_CRITICAL(&command_mux);
+  bool pending = cmd_pending, on = want_on;
+  portEXIT_CRITICAL(&command_mux);
+  return pending ? (on ? RadioState::Connecting : RadioState::Off) : (RadioState)rstate;
+}
+bool Radio_On()
+{
+  portENTER_CRITICAL(&command_mux);
+  bool on = want_on;
+  portEXIT_CRITICAL(&command_mux);
+  return on;
+}
 int Radio_Station() { return station; }
 
 String Radio_Title()
@@ -543,18 +689,28 @@ String Radio_Title()
   return t;
 }
 
-int Radio_Volume() { return volume_pct; }
+int Radio_Volume()
+{
+  portENTER_CRITICAL(&command_mux);
+  int value = volume_pct;
+  portEXIT_CRITICAL(&command_mux);
+  return value;
+}
 
 void Radio_SetVolume(int pct)
 {
+  portENTER_CRITICAL(&command_mux);
   volume_pct = constrain(pct, 0, 100);
   ramp_ms = 0;
+  portEXIT_CRITICAL(&command_mux);
 }
 
 void Radio_RampVolume(uint32_t ms)
 {
+  portENTER_CRITICAL(&command_mux);
   ramp_start_ms = millis();
   ramp_ms = ms;
+  portEXIT_CRITICAL(&command_mux);
 }
 
 void Radio_Levels(uint8_t out[RADIO_BANDS])

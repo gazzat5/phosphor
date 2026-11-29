@@ -16,6 +16,11 @@ bool Radio_Ready();
 
 void Radio_Play(int station);  // index into settings::station()
 void Radio_PlayUrl(const char *url);  // try a stream URL (settings page "test"), the station index stays
+void Radio_PlayFile(const char *path);  // local file on SD_MMC
+void Radio_PlayFileUrl(const char *url);  // finite file URL, e.g. a Lyrion track
+void Radio_SkipAheadMs(uint32_t interval_ms);
+void Radio_PauseToggle();
+bool Radio_Paused();
 void Radio_Stop();
 void Radio_Toggle();
 RadioState Radio_State();
@@ -48,5 +53,5 @@ static constexpr int RADIO_TRACE = 128;
 void Radio_Vu(float &left, float &right);
 void Radio_Trace(int8_t out[RADIO_TRACE]);
 
-// count beeps of hz for ms each, gap_ms apart; mixed into the radio, or played alone.
+// Count beeps of hz for ms each, gap_ms apart; mixed into active radio or music playback.
 void Radio_Beep(int hz, int ms, int count = 1, int gap_ms = 120);

@@ -9,6 +9,7 @@
 #include "Theme.h"
 #include "GameFener.h"
 #include "ToolApps.h"
+#include "MusicPlayer.h"
 #include "Vfd.h"
 
 using namespace vfd;
@@ -19,6 +20,7 @@ static const App *const PLAY[] = {
   &APP_FENER,
   &APP_BLACKJACK,
   &APP_RUNNER,
+  &APP_MUSIC,
 };
 static constexpr int TOOLS_COUNT = sizeof(TOOLS) / sizeof(TOOLS[0]);
 static constexpr int PLAY_COUNT = sizeof(PLAY) / sizeof(PLAY[0]);
